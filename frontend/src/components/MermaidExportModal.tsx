@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Copy, Check, Download, X, FileCode, CheckCircle2, Zap, GitFork } from 'lucide-react';
 import { exportToMermaid, exportToMermaidSimulation, type RouteNodeData, type SimulationResult } from '../utils/mermaid';
 
@@ -14,6 +14,8 @@ const MermaidExportModal: React.FC<MermaidExportModalProps> = ({ isOpen, onClose
   const [diagramMode, setDiagramMode] = useState<'architecture' | 'simulation'>(hasSimulation ? 'simulation' : 'architecture');
   const [formatTab, setFormatTab] = useState<'markdown' | 'raw'>('markdown');
   const [copied, setCopied] = useState(false);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   // Synchronize mode if a new simulation arrives
   useEffect(() => {
@@ -21,6 +23,16 @@ const MermaidExportModal: React.FC<MermaidExportModalProps> = ({ isOpen, onClose
       setDiagramMode('simulation');
     }
   }, [hasSimulation]);
+
+  useEffect(() => {
+    if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      closeButtonRef.current?.focus();
+    } else {
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -77,6 +89,9 @@ const MermaidExportModal: React.FC<MermaidExportModalProps> = ({ isOpen, onClose
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mermaid-export-modal-title"
         className="glass-panel"
         style={{
           width: '92%',
@@ -117,7 +132,7 @@ const MermaidExportModal: React.FC<MermaidExportModalProps> = ({ isOpen, onClose
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--text-main)' }}>
+                <h3 id="mermaid-export-modal-title" style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--text-main)' }}>
                   Mermaid.js Diagram Export
                 </h3>
                 <span
@@ -140,7 +155,10 @@ const MermaidExportModal: React.FC<MermaidExportModalProps> = ({ isOpen, onClose
           </div>
 
           <button
+            ref={closeButtonRef}
+            type="button"
             onClick={onClose}
+            aria-label="Close Mermaid export modal"
             style={{
               background: 'transparent',
               border: 'none',

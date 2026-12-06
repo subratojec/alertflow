@@ -66,7 +66,10 @@ const RouteNodeComponent = ({ data }: any) => {
         {data.hasChildren && (
           <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'center' }}>
             <button 
+              type="button"
               onClick={(e) => { e.stopPropagation(); data.toggleCollapse(data.id); }}
+              aria-expanded={!data.isCollapsed}
+              aria-label={data.isCollapsed ? `Expand subtree for ${data.id === 'root' ? 'root route' : data.id}` : `Collapse subtree for ${data.id === 'root' ? 'root route' : data.id}`}
               style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px' }}
             >
               {data.isCollapsed ? (
@@ -234,7 +237,9 @@ const Visualizer: React.FC<VisualizerProps> = ({ data, simulation, onNodeClick }
         }}
       >
         <button 
+          type="button"
           onClick={handleDownload}
+          aria-label="Export routing diagram as PNG image"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -258,7 +263,9 @@ const Visualizer: React.FC<VisualizerProps> = ({ data, simulation, onNodeClick }
         </button>
 
         <button 
+          type="button"
           onClick={() => setShowMermaidModal(true)}
+          aria-label="Export routing diagram as Mermaid"
           style={{
             display: 'flex',
             alignItems: 'center',

@@ -117,7 +117,11 @@ const MockAlertTester: React.FC<MockAlertTesterProps> = ({ config, onSimulate })
            Mock Alert Tester
         </h2>
         <button 
+          type="button"
           onClick={() => setIsMinimized(!isMinimized)}
+          aria-label={isMinimized ? 'Expand Mock Alert Tester' : 'Minimize Mock Alert Tester'}
+          aria-expanded={!isMinimized}
+          title={isMinimized ? 'Expand' : 'Minimize'}
           style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '4px', borderRadius: '4px' }}
         >
            {isMinimized ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
@@ -167,7 +171,10 @@ const MockAlertTester: React.FC<MockAlertTesterProps> = ({ config, onSimulate })
                       style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: '#FFFFFF', border: '1px solid #CED4DA', borderRadius: '4px', color: '#212529', fontSize: '13px', outline: 'none' }}
                     />
                     <button
+                      type="button"
                       onClick={() => removeLabel(aIdx, lIdx)}
+                      aria-label={lbl.key ? `Remove label ${lbl.key}` : `Remove label ${lIdx + 1}`}
+                      title="Remove label"
                       style={{ background: '#F1F3F5', border: '1px solid #DEE2E6', color: '#495057', cursor: 'pointer', padding: '8px', borderRadius: '4px' }}
                     >
                       <Trash2 size={16} />
