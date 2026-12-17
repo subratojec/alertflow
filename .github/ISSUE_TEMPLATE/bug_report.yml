@@ -1,0 +1,32 @@
+name: Bug report
+description: Report an AlertFlow behavior that differs from your expectation
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Include the alert labels needed to show the problem, with no secrets or production endpoints.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Synthetic alertmanager.yml
+      description: Optional. The smallest synthetic Alertmanager config that shows the problem, with no secrets or production endpoints.
+      render: yaml
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AlertFlow version, platform, and UI or CLI
+    validations:
+      required: true
