@@ -1,6 +1,6 @@
 # Review Alertmanager routing changes in CI
 
-Use a reviewed, version-pinned AlertFlow binary in your CI job. This example assumes it is already on `PATH` and your repository keeps `alertmanager.yml` and a nonempty JSON array of synthetic alert-label objects in `sample-alerts.json`.
+Use a version-pinned AlertFlow CLI in your CI job. Prebuilt CLI binaries are not published yet, so this example builds the CLI from the `v0.2.0` tag with Go. It assumes your repository keeps `alertmanager.yml` and a nonempty JSON array of synthetic alert-label objects in `sample-alerts.json`.
 
 ```yaml
 name: Review Alertmanager routing
@@ -21,7 +21,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Install your pinned AlertFlow version before the steps below.
+      - name: Check out the pinned AlertFlow source
+        uses: actions/checkout@v4
+        with:
+          repository: subratojec/alertflow
+          ref: v0.2.0
+          path: .alertflow-src
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .alertflow-src/backend/go.mod
+          cache: false
+      - name: Build the AlertFlow CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          (cd .alertflow-src/backend && go build -o "$RUNNER_TEMP/bin/alertflow" ./cmd/alertflow)
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Validate candidate and show its routing diagram
         run: |
           alertflow check alertmanager.yml --fail-on-warning
@@ -41,6 +55,8 @@ jobs:
           if grep -q '^Error' "$diff_log"; then exit 1; fi
           exit "$status"
 ```
+
+To move to a newer AlertFlow release, change `ref` to that tag.
 
 The diagram is shown in the PR's Actions summary without giving a fork build comment-write permission. Keep configuration and sample labels suitable for sharing there. This example expects the config to exist on both branches. For a first introduction, validate and export the new config and omit the comparison until the file exists on the base branch.
 
