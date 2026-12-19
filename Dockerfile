@@ -23,4 +23,5 @@ RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /root/
 COPY --from=backend-builder /app/alertflow-server .
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- "http://127.0.0.1:${PORT:-8080}/healthz" >/dev/null || exit 1
 CMD ["./alertflow-server"]
