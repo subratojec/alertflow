@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	_ "time/tzdata"
 
 	"github.com/alertflow/backend/pkg/engine"
@@ -107,21 +108,59 @@ func simulateHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(res)
 }
 
-func main() {
-	http.HandleFunc("/api/validate", corsMiddleware(validateHandler))
-	http.HandleFunc("/api/tree", corsMiddleware(treeHandler))
-	http.HandleFunc("/api/mermaid", corsMiddleware(mermaidHandler))
-	http.HandleFunc("/api/simulate", corsMiddleware(simulateHandler))
+// healthzHandler reports that the server process is up, for Docker
+// HEALTHCHECK and Kubernetes liveness/readiness probes.
+func healthzHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	}
+}
+
+// listenAddr returns the address to listen on, taken from the PORT
+// environment variable and defaulting to 8080.
+func listenAddr() string {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	return ":" + port
+}
+
+// newMux builds the HTTP handler with the API routes, the health check and
+// the embedded frontend.
+func newMux() (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", healthzHandler)
+	mux.HandleFunc("/api/validate", corsMiddleware(validateHandler))
+	mux.HandleFunc("/api/tree", corsMiddleware(treeHandler))
+	mux.HandleFunc("/api/mermaid", corsMiddleware(mermaidHandler))
+	mux.HandleFunc("/api/simulate", corsMiddleware(simulateHandler))
 
 	// Extract the "ui" directory from the embed.FS
 	subFS, err := fs.Sub(uiFS, "ui")
 	if err != nil {
-		log.Fatal("Failed to extract sub filesystem: ", err)
+		return nil, err
 	}
 
 	// Serve the static frontend
-	http.Handle("/", http.FileServer(http.FS(subFS)))
+	mux.Handle("/", http.FileServer(http.FS(subFS)))
+	return mux, nil
+}
 
-	log.Println("Server listening on :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
+func main() {
+	mux, err := newMux()
+	if err != nil {
+		log.Fatal("Failed to extract sub filesystem: ", err)
+	}
+
+	addr := listenAddr()
+	log.Printf("Server listening on %s", addr)
+	log.Fatal(http.ListenAndServe(addr, mux))
 }
