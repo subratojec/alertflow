@@ -160,7 +160,7 @@ const Visualizer: React.FC<VisualizerProps> = ({ data, simulation, onNodeClick }
        const isCollapsed = collapsedNodes.has(node.id);
        
        const isInhibited = simulation?.inhibited || false;
-       const isMuted = simulation?.muted || false;
+       const isMuted = isTerminal && (matchInfo?.muted || simulation?.muted || false);
 
        ns.push({
           id: node.id,

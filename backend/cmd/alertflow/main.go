@@ -59,6 +59,71 @@ var checkCmd = &cobra.Command{
 	},
 }
 
+type alertDiff struct {
+	Index        int
+	Labels       map[string]string
+	OldReceivers []string
+	NewReceivers []string
+	OldInhibited bool
+	NewInhibited bool
+	OldMuted     bool
+	NewMuted     bool
+}
+
+func runDiff(oldConfig, newConfig string, sampleAlerts []map[string]string, simTime string) ([]alertDiff, error) {
+	if len(sampleAlerts) == 0 {
+		return nil, fmt.Errorf("sample alerts file must contain at least one alert")
+	}
+
+	oldRes, err := eng.Simulate(engine.SimulateRequest{
+		Config: oldConfig,
+		Alerts: sampleAlerts,
+		Time:   simTime,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error simulating old config: %w", err)
+	}
+
+	newRes, err := eng.Simulate(engine.SimulateRequest{
+		Config: newConfig,
+		Alerts: sampleAlerts,
+		Time:   simTime,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error simulating new config: %w", err)
+	}
+
+	if len(oldRes.Results) != len(sampleAlerts) || len(newRes.Results) != len(sampleAlerts) {
+		return nil, fmt.Errorf("unexpected simulation result count: got %d (old) and %d (new) for %d alerts", len(oldRes.Results), len(newRes.Results), len(sampleAlerts))
+	}
+
+	var diffs []alertDiff
+	for i, alert := range sampleAlerts {
+		oldItem := oldRes.Results[i]
+		newItem := newRes.Results[i]
+
+		oldCopy := append([]string(nil), oldItem.ReceiversNotified...)
+		newCopy := append([]string(nil), newItem.ReceiversNotified...)
+		slices.Sort(oldCopy)
+		slices.Sort(newCopy)
+
+		if !slices.Equal(oldCopy, newCopy) || oldItem.Inhibited != newItem.Inhibited || oldItem.Muted != newItem.Muted {
+			diffs = append(diffs, alertDiff{
+				Index:        i,
+				Labels:       alert,
+				OldReceivers: oldItem.ReceiversNotified,
+				NewReceivers: newItem.ReceiversNotified,
+				OldInhibited: oldItem.Inhibited,
+				NewInhibited: newItem.Inhibited,
+				OldMuted:     oldItem.Muted,
+				NewMuted:     newItem.Muted,
+			})
+		}
+	}
+
+	return diffs, nil
+}
+
 var diffCmd = &cobra.Command{
 	Use:   "diff [old.yml] [new.yml]",
 	Short: "Diff routing behavior between two configs",
@@ -66,76 +131,59 @@ var diffCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		alertsFile, _ := cmd.Flags().GetString("alerts")
 		if alertsFile == "" {
-			fmt.Println("Error: --alerts flag is required for diffing")
+			fmt.Fprintln(os.Stderr, "Error: --alerts flag is required for diffing")
 			os.Exit(1)
 		}
 
+		simTime, _ := cmd.Flags().GetString("time")
+
 		alertsData, err := os.ReadFile(alertsFile)
 		if err != nil {
-			fmt.Printf("Error reading alerts file: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error reading alerts file: %v\n", err)
 			os.Exit(1)
 		}
 
 		var sampleAlerts []map[string]string
 		if err := json.Unmarshal(alertsData, &sampleAlerts); err != nil {
-			fmt.Printf("Error parsing alerts JSON: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error parsing alerts JSON: %v\n", err)
 			os.Exit(1)
 		}
 
 		oldContent, err := os.ReadFile(args[0])
 		if err != nil {
-			fmt.Printf("Error reading old config: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error reading old config: %v\n", err)
 			os.Exit(1)
 		}
 
 		newContent, err := os.ReadFile(args[1])
 		if err != nil {
-			fmt.Printf("Error reading new config: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error reading new config: %v\n", err)
 			os.Exit(1)
 		}
 
-		diffsFound := false
-		for i, alert := range sampleAlerts {
-			oldRes, err1 := eng.Simulate(engine.SimulateRequest{Config: string(oldContent), Alerts: []map[string]string{alert}})
-			newRes, err2 := eng.Simulate(engine.SimulateRequest{Config: string(newContent), Alerts: []map[string]string{alert}})
-
-			if err1 != nil || err2 != nil {
-				fmt.Printf("Error simulating alert %d: %v / %v\n", i, err1, err2)
-				continue
-			}
-
-			if len(oldRes.Results) == 0 || len(newRes.Results) == 0 {
-				fmt.Printf("Error: missing simulation results for alert %d\n", i)
-				continue
-			}
-
-			oldRec := oldRes.Results[0].ReceiversNotified
-			newRec := newRes.Results[0].ReceiversNotified
-
-			diff := false
-			if len(oldRec) != len(newRec) {
-				diff = true
-			} else {
-				oldCopy := append([]string(nil), oldRec...)
-				newCopy := append([]string(nil), newRec...)
-				slices.Sort(oldCopy)
-				slices.Sort(newCopy)
-				diff = !slices.Equal(oldCopy, newCopy)
-			}
-
-			if diff {
-				diffsFound = true
-				fmt.Printf("Diff found for alert %v:\n", alert)
-				fmt.Printf("  Old receivers: %v\n", oldRec)
-				fmt.Printf("  New receivers: %v\n", newRec)
-			}
+		diffs, err := runDiff(string(oldContent), string(newContent), sampleAlerts, simTime)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(2)
 		}
 
-		if !diffsFound {
+		if len(diffs) == 0 {
 			fmt.Println("No routing differences found for the provided sample alerts.")
-		} else {
-			os.Exit(1)
+			return
 		}
+
+		for _, d := range diffs {
+			fmt.Printf("Diff found for alert %d %v:\n", d.Index+1, d.Labels)
+			fmt.Printf("  Old receivers: %v\n", d.OldReceivers)
+			fmt.Printf("  New receivers: %v\n", d.NewReceivers)
+			if d.OldInhibited != d.NewInhibited {
+				fmt.Printf("  Inhibited: %t -> %t\n", d.OldInhibited, d.NewInhibited)
+			}
+			if d.OldMuted != d.NewMuted {
+				fmt.Printf("  Muted: %t -> %t\n", d.OldMuted, d.NewMuted)
+			}
+		}
+		os.Exit(1)
 	},
 }
 
@@ -154,6 +202,7 @@ var mermaidCmd = &cobra.Command{
 		markdown, _ := cmd.Flags().GetBool("markdown")
 		outputFile, _ := cmd.Flags().GetString("output")
 		alertsFile, _ := cmd.Flags().GetString("alerts")
+		simTime, _ := cmd.Flags().GetString("time")
 
 		var res string
 		if alertsFile != "" {
@@ -177,6 +226,7 @@ var mermaidCmd = &cobra.Command{
 			simRes, err := eng.Simulate(engine.SimulateRequest{
 				Config: string(content),
 				Alerts: sampleAlerts,
+				Time:   simTime,
 			})
 			if err != nil {
 				fmt.Printf("Error simulating alerts: %v\n", err)
@@ -235,15 +285,18 @@ var exportCmd = &cobra.Command{
 func init() {
 	checkCmd.Flags().Bool("fail-on-warning", false, "Exit with code 2 if warnings are found")
 	diffCmd.Flags().String("alerts", "", "Path to sample alerts JSON file")
+	diffCmd.Flags().String("time", "", "RFC3339 timestamp to evaluate mute/active time intervals deterministically")
 
 	mermaidCmd.Flags().BoolP("markdown", "m", false, "Wrap output in Markdown code block (```mermaid ... ```)")
 	mermaidCmd.Flags().StringP("output", "o", "", "Write diagram output to file instead of stdout")
 	mermaidCmd.Flags().String("alerts", "", "Path to sample alerts JSON file to export simulation flow diagram")
+	mermaidCmd.Flags().String("time", "", "RFC3339 timestamp to evaluate mute/active time intervals deterministically (with --alerts)")
 
 	exportCmd.Flags().StringP("format", "f", "mermaid", "Export format (currently supports 'mermaid')")
 	exportCmd.Flags().BoolP("markdown", "m", false, "Wrap output in Markdown code block (```mermaid ... ```)")
 	exportCmd.Flags().StringP("output", "o", "", "Write diagram output to file instead of stdout")
 	exportCmd.Flags().String("alerts", "", "Path to sample alerts JSON file to export simulation flow diagram")
+	exportCmd.Flags().String("time", "", "RFC3339 timestamp to evaluate mute/active time intervals deterministically (with --alerts)")
 
 	rootCmd.AddCommand(checkCmd)
 	rootCmd.AddCommand(diffCmd)

@@ -38,10 +38,12 @@ type SimulateRequest struct {
 
 // RouteMatch represents a route matched during simulation.
 type RouteMatch struct {
-	RouteID  string `json:"route_id"`
-	Matched  bool   `json:"matched"`
-	Continue bool   `json:"continue"`
-	Terminal bool   `json:"terminal"`
+	RouteID  string   `json:"route_id"`
+	Matched  bool     `json:"matched"`
+	Continue bool     `json:"continue"`
+	Terminal bool     `json:"terminal"`
+	Muted    bool     `json:"muted,omitempty"`
+	MutedBy  []string `json:"muted_by,omitempty"`
 }
 
 // AlertSimulationResult represents the result for a single alert in a batch simulation.

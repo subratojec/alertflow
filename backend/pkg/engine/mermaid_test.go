@@ -124,3 +124,49 @@ func TestEscapeMermaid(t *testing.T) {
 	assert.Equal(t, "foo #quot;bar#quot; &amp; &lt;baz&gt;", escapeMermaid("foo \"bar\" & <baz>"))
 	assert.Equal(t, "line1 line2", escapeMermaid("line1\nline2"))
 }
+
+func TestEngineToMermaidSimulationPartialMute(t *testing.T) {
+	eng := NewEngine()
+
+	yamlContent := `
+route:
+  receiver: 'default'
+  routes:
+  - matchers:
+    - severity="critical"
+    receiver: 'slack-dev'
+    continue: true
+    mute_time_intervals:
+    - off-hours
+  - matchers:
+    - severity="critical"
+    receiver: 'pagerduty-oncall'
+receivers:
+- name: 'default'
+- name: 'slack-dev'
+- name: 'pagerduty-oncall'
+time_intervals:
+- name: off-hours
+  time_intervals:
+  - times:
+    - start_time: '20:00'
+      end_time: '23:59'
+`
+	tree, err := eng.BuildTree(yamlContent)
+	assert.NoError(t, err)
+
+	simRes, err := eng.Simulate(SimulateRequest{
+		Config: yamlContent,
+		Alerts: []map[string]string{{"alertname": "Outage", "severity": "critical"}},
+		Time:   "2026-10-28T21:00:00Z",
+	})
+	assert.NoError(t, err)
+
+	out := eng.ToMermaidSimulation(tree, &simRes.Results[0])
+	assert.Contains(t, out, `<b>[MUTED: off-hours]</b>`)
+	assert.Contains(t, out, `:::mutedNode`)
+	assert.Contains(t, out, `rec_slack_dev["⏳ MUTED: slack-dev"]:::mutedReceiver`)
+	assert.Contains(t, out, `rec_pagerduty_oncall["🎯 NOTIFIED: pagerduty-oncall"]:::notifiedReceiver`)
+	assert.Contains(t, out, `root_1 -.->|"SUPPRESSED"| rec_slack_dev`)
+	assert.Contains(t, out, `root_2 ==>|"DISPATCH"| rec_pagerduty_oncall`)
+}

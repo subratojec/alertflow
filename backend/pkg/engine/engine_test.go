@@ -84,9 +84,118 @@ receivers:
 		Alerts: []map[string]string{{"alertname": "Test", "team": "frontend"}},
 	})
 	assert.NoError(t, err)
-	// Should hit frontend-pager. Wait, continue=true means it goes to the NEXT sibling.
-	// Will it hit default-receiver? No, if a child matches and continues, it evaluates siblings. If none match, is default-receiver notified?
-	// Actually, Alertmanager's dispatch logic: if any child matches, the parent's receiver is NOT notified, unless the child has continue:true AND no sibling matched? Wait. 
-	// The simulator returns receivers notified. Let's see what Alertmanager actually does.
 	assert.Contains(t, res2.Results[0].ReceiversNotified, "frontend-pager")
+}
+
+func TestEngineSimulateInvalidTime(t *testing.T) {
+	eng := NewEngine()
+	yamlContent := `
+route:
+  receiver: 'default'
+receivers:
+  - name: 'default'
+`
+	_, err := eng.Simulate(SimulateRequest{
+		Config: yamlContent,
+		Alerts: []map[string]string{{"alertname": "Test"}},
+		Time:   "not-a-timestamp",
+	})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "RFC3339")
+}
+
+func TestEngineSimulateActiveTimeIntervals(t *testing.T) {
+	eng := NewEngine()
+	yamlContent := `
+route:
+  receiver: 'default'
+  routes:
+    - matchers:
+        - team="ops"
+      receiver: 'ops-daytime'
+      active_time_intervals:
+        - business-hours
+receivers:
+  - name: 'default'
+  - name: 'ops-daytime'
+time_intervals:
+  - name: business-hours
+    time_intervals:
+      - times:
+          - start_time: '09:00'
+            end_time: '17:00'
+        weekdays: ['monday:friday']
+`
+	// Wednesday 10:00 UTC -> active
+	activeRes, err := eng.Simulate(SimulateRequest{
+		Config: yamlContent,
+		Alerts: []map[string]string{{"alertname": "DiskFull", "team": "ops"}},
+		Time:   "2026-10-28T10:00:00Z",
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"ops-daytime"}, activeRes.Results[0].ReceiversNotified)
+	assert.False(t, activeRes.Results[0].Muted)
+
+	// Wednesday 22:00 UTC -> outside active_time_intervals -> muted
+	inactiveRes, err := eng.Simulate(SimulateRequest{
+		Config: yamlContent,
+		Alerts: []map[string]string{{"alertname": "DiskFull", "team": "ops"}},
+		Time:   "2026-10-28T22:00:00Z",
+	})
+	assert.NoError(t, err)
+	assert.Empty(t, inactiveRes.Results[0].ReceiversNotified)
+	assert.True(t, inactiveRes.Results[0].Muted)
+	assert.Equal(t, []string{"business-hours (inactive)"}, inactiveRes.Results[0].MutedBy)
+}
+
+func TestEngineSimulatePartialMuteWithContinue(t *testing.T) {
+	eng := NewEngine()
+	yamlContent := `
+route:
+  receiver: 'default'
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: 'slack-dev'
+      continue: true
+      mute_time_intervals:
+        - off-hours
+    - matchers:
+        - severity="critical"
+      receiver: 'pagerduty-oncall'
+receivers:
+  - name: 'default'
+  - name: 'slack-dev'
+  - name: 'pagerduty-oncall'
+time_intervals:
+  - name: off-hours
+    time_intervals:
+      - times:
+          - start_time: '20:00'
+            end_time: '23:59'
+`
+	// 21:00 UTC -> slack-dev is muted, pagerduty-oncall MUST still fire
+	res, err := eng.Simulate(SimulateRequest{
+		Config: yamlContent,
+		Alerts: []map[string]string{{"alertname": "Outage", "severity": "critical"}},
+		Time:   "2026-10-28T21:00:00Z",
+	})
+	assert.NoError(t, err)
+	r := res.Results[0]
+	assert.Equal(t, []string{"pagerduty-oncall"}, r.ReceiversNotified)
+	assert.False(t, r.Muted)
+
+	var foundMuted, foundActive bool
+	for _, m := range r.MatchedRoutes {
+		if m.RouteID == "root-1" {
+			foundMuted = m.Terminal && m.Muted
+			assert.Equal(t, []string{"off-hours"}, m.MutedBy)
+		}
+		if m.RouteID == "root-2" {
+			foundActive = m.Terminal && !m.Muted
+		}
+	}
+	assert.True(t, foundMuted, "expected root-1 to be marked muted")
+	assert.True(t, foundActive, "expected root-2 to remain active")
+	assert.Contains(t, r.Explanation, "Muted routes:")
 }

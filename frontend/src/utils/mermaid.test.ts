@@ -205,6 +205,28 @@ describe('exportToMermaidSimulation', () => {
     expect(out).toContain('        rec_pager["⏳ MUTED: pager"]:::mutedReceiver');
     expect(out).toContain('        root_0 -.->|"SUPPRESSED"| rec_pager');
   });
+
+  it('renders per-route mute states without suppressing unmuted branches', () => {
+    const out = exportToMermaidSimulation(
+      tree,
+      simulation({
+        matched_routes: [
+          { route_id: 'root', matched: true },
+          { route_id: 'root-0', matched: true, terminal: true, muted: true, muted_by: ['weekends'] },
+          { route_id: 'root-1', matched: true, terminal: true },
+        ],
+        receivers_notified: ['default'],
+        muted: false,
+      }),
+    );
+
+    expect(out).toContain('<b>[MUTED: weekends]</b>');
+    expect(out).toContain('        rec_pager["⏳ MUTED: pager"]:::mutedReceiver');
+    expect(out).toContain('        root_0 -.->|"SUPPRESSED"| rec_pager');
+    expect(out).toContain('<b>[TERMINAL MATCH]</b>');
+    expect(out).toContain('        rec_default["🎯 NOTIFIED: default"]:::notifiedReceiver');
+    expect(out).toContain('        root_1 ==>|"DISPATCH"| rec_default');
+  });
 });
 
 describe('exportToMermaidMarkdown', () => {
