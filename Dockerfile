@@ -1,5 +1,5 @@
 # Stage 1: Build the Vite frontend
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 WORKDIR /app
 COPY frontend/package*.json ./
 RUN npm install
@@ -23,4 +23,5 @@ RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /root/
 COPY --from=backend-builder /app/alertflow-server .
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- "http://127.0.0.1:${PORT:-8080}/healthz" >/dev/null || exit 1
 CMD ["./alertflow-server"]

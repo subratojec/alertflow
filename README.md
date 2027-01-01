@@ -31,6 +31,8 @@ docker run -d -p 8080:8080 ghcr.io/subratojec/alertflow:latest
 
 > Once started, open port `8080` in your browser. A sample configuration is pre-loaded so you can explore immediately!
 
+The server listens on port `8080` by default; set the `PORT` environment variable to change it (for example `docker run -d -e PORT=9090 -p 9090:9090 ghcr.io/subratojec/alertflow:latest`). `GET /healthz` returns `200 OK` with `{"status":"ok"}` for Docker health checks and Kubernetes liveness/readiness probes.
+
 ---
 
 ## 🛠 Features
