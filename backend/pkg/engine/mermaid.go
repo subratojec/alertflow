@@ -214,6 +214,11 @@ func (e *Engine) ToMermaidSimulation(root *RouteNode, sim *AlertSimulationResult
 		isRoot := node.ID == "root"
 		matchInfo, isMatched := matchedMap[node.ID]
 		isTerminal := matchInfo.Terminal
+		isRouteMuted := isTerminal && (matchInfo.Muted || sim.Muted)
+		routeMutedBy := matchInfo.MutedBy
+		if len(routeMutedBy) == 0 && sim.Muted {
+			routeMutedBy = sim.MutedBy
+		}
 
 		nodeClass := "dimmedNode"
 		var labelLines []string
@@ -222,7 +227,15 @@ func (e *Engine) ToMermaidSimulation(root *RouteNode, sim *AlertSimulationResult
 			labelLines = append(labelLines, "<b>ROOT ROUTE</b>")
 			if isMatched {
 				if isTerminal {
-					nodeClass = "terminalNode"
+					if sim.Inhibited {
+						nodeClass = "inhibitedNode"
+						labelLines = append(labelLines, fmt.Sprintf("<b>[INHIBITED by %s]</b>", escapeMermaid(sim.InhibitedBy)))
+					} else if isRouteMuted {
+						nodeClass = "mutedNode"
+						labelLines = append(labelLines, fmt.Sprintf("<b>[MUTED: %s]</b>", escapeMermaid(strings.Join(routeMutedBy, ", "))))
+					} else {
+						nodeClass = "terminalNode"
+					}
 				} else {
 					nodeClass = "matchedNode"
 				}
@@ -239,9 +252,9 @@ func (e *Engine) ToMermaidSimulation(root *RouteNode, sim *AlertSimulationResult
 					if sim.Inhibited {
 						nodeClass = "inhibitedNode"
 						labelLines = append(labelLines, fmt.Sprintf("<b>[INHIBITED by %s]</b>", escapeMermaid(sim.InhibitedBy)))
-					} else if sim.Muted {
+					} else if isRouteMuted {
 						nodeClass = "mutedNode"
-						labelLines = append(labelLines, fmt.Sprintf("<b>[MUTED: %s]</b>", escapeMermaid(strings.Join(sim.MutedBy, ", "))))
+						labelLines = append(labelLines, fmt.Sprintf("<b>[MUTED: %s]</b>", escapeMermaid(strings.Join(routeMutedBy, ", "))))
 					} else {
 						nodeClass = "terminalNode"
 						labelLines = append(labelLines, "<b>[TERMINAL MATCH]</b>")
@@ -291,7 +304,7 @@ func (e *Engine) ToMermaidSimulation(root *RouteNode, sim *AlertSimulationResult
 					if sim.Inhibited {
 						recClass = "inhibitedReceiver"
 						recLabel = fmt.Sprintf("🚫 SUPPRESSED: %s", escapeMermaid(targetReceiver))
-					} else if sim.Muted {
+					} else if isRouteMuted {
 						recClass = "mutedReceiver"
 						recLabel = fmt.Sprintf("⏳ MUTED: %s", escapeMermaid(targetReceiver))
 					}
@@ -301,9 +314,9 @@ func (e *Engine) ToMermaidSimulation(root *RouteNode, sim *AlertSimulationResult
 					receiverNodes[targetReceiver] = fmt.Sprintf("        %s[\"%s\"]:::%s", recID, recLabel, recClass)
 				}
 
-				if isMatched && isTerminal && isNotified {
+				if isMatched && isTerminal && isNotified && !isRouteMuted && !sim.Inhibited {
 					edges = append(edges, fmt.Sprintf("        %s ==>|\"DISPATCH\"| %s", sID, recID))
-				} else if isMatched && isTerminal && (sim.Inhibited || sim.Muted) {
+				} else if isMatched && isTerminal && (sim.Inhibited || isRouteMuted) {
 					edges = append(edges, fmt.Sprintf("        %s -.->|\"SUPPRESSED\"| %s", sID, recID))
 				} else {
 					edges = append(edges, fmt.Sprintf("        %s -.-> %s", sID, recID))

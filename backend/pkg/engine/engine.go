@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/prometheus/alertmanager/config"
@@ -153,6 +154,55 @@ func (e *Engine) BuildTree(yamlContent string) (*RouteNode, error) {
 
 
 
+func evaluateRouteMuting(r *dispatch.Route, timeIntervals map[string][]timeinterval.TimeInterval, simTime time.Time) (bool, []string) {
+	muted := false
+	seen := make(map[string]bool)
+	var mutedBy []string
+	addReason := func(reason string) {
+		if !seen[reason] {
+			seen[reason] = true
+			mutedBy = append(mutedBy, reason)
+		}
+	}
+
+	for _, muteName := range r.RouteOpts.MuteTimeIntervals {
+		if intervals, ok := timeIntervals[muteName]; ok {
+			for _, interval := range intervals {
+				if interval.ContainsTime(simTime) {
+					muted = true
+					addReason(muteName)
+					break
+				}
+			}
+		}
+	}
+
+	if len(r.RouteOpts.ActiveTimeIntervals) > 0 {
+		active := false
+		for _, activeName := range r.RouteOpts.ActiveTimeIntervals {
+			if intervals, ok := timeIntervals[activeName]; ok {
+				for _, interval := range intervals {
+					if interval.ContainsTime(simTime) {
+						active = true
+						break
+					}
+				}
+			}
+			if active {
+				break
+			}
+		}
+		if !active {
+			muted = true
+			for _, activeName := range r.RouteOpts.ActiveTimeIntervals {
+				addReason(fmt.Sprintf("%s (inactive)", activeName))
+			}
+		}
+	}
+
+	return muted, mutedBy
+}
+
 // Simulate runs an alert through the route tree to determine matching receivers.
 func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 	cfg, err := config.Load(req.Config)
@@ -166,9 +216,10 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 	simTime := time.Now()
 	if req.Time != "" {
 		t, err := time.Parse(time.RFC3339, req.Time)
-		if err == nil {
-			simTime = t
+		if err != nil {
+			return nil, fmt.Errorf("invalid simulation time %q (expected RFC3339): %w", req.Time, err)
 		}
+		simTime = t
 	}
 
 	var alertSets []model.LabelSet
@@ -221,13 +272,16 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 		timeIntervals[ti.Name] = ti.TimeIntervals
 	}
 
-	var results []AlertSimulationResult
+	results := make([]AlertSimulationResult, 0, len(alertSets))
 
 	for i, lbls := range alertSets {
 		var matches []RouteMatch
 		var receivers []string
-		muted := false
-		var mutedBy []string
+		terminalCount := 0
+		mutedTerminalCount := 0
+		seenMutedBy := make(map[string]bool)
+		var allMutedBy []string
+		var mutedRouteIDs []string
 
 		var walk func(r *dispatch.Route, id string) (bool, bool)
 		walk = func(r *dispatch.Route, id string) (bool, bool) {
@@ -247,19 +301,22 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 			}
 
 			terminal := !childMatched
+			routeMuted := false
+			var routeMutedBy []string
 			if terminal {
-				receivers = append(receivers, r.RouteOpts.Receiver)
-				
-				for _, muteName := range r.RouteOpts.MuteTimeIntervals {
-					if intervals, ok := timeIntervals[muteName]; ok {
-						for _, interval := range intervals {
-							if interval.ContainsTime(simTime) {
-								muted = true
-								mutedBy = append(mutedBy, muteName)
-								break
-							}
+				terminalCount++
+				routeMuted, routeMutedBy = evaluateRouteMuting(r, timeIntervals, simTime)
+				if routeMuted {
+					mutedTerminalCount++
+					mutedRouteIDs = append(mutedRouteIDs, id)
+					for _, reason := range routeMutedBy {
+						if !seenMutedBy[reason] {
+							seenMutedBy[reason] = true
+							allMutedBy = append(allMutedBy, reason)
 						}
 					}
+				} else if r.RouteOpts.Receiver != "" {
+					receivers = append(receivers, r.RouteOpts.Receiver)
 				}
 			}
 
@@ -268,6 +325,8 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 				Matched:  true,
 				Continue: r.Continue,
 				Terminal: terminal,
+				Muted:    routeMuted,
+				MutedBy:  routeMutedBy,
 			})
 
 			return true, terminal
@@ -281,16 +340,22 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 		}
 
 		uniqueReceivers := make(map[string]bool)
-		var finalReceivers []string
+		finalReceivers := []string{}
 		for _, rec := range receivers {
 			if !uniqueReceivers[rec] {
 				uniqueReceivers[rec] = true
 				finalReceivers = append(finalReceivers, rec)
 			}
 		}
-		
-		if inhibited[i] || muted {
+
+		alertMuted := !inhibited[i] && terminalCount > 0 && mutedTerminalCount == terminalCount
+		if inhibited[i] {
 			finalReceivers = []string{}
+		}
+
+		var resultMutedBy []string
+		if alertMuted {
+			resultMutedBy = allMutedBy
 		}
 
 		explanation := ""
@@ -300,16 +365,23 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 			}
 			term := ""
 			if m.Terminal {
-				term = " (terminal)"
+				if m.Muted {
+					term = fmt.Sprintf(" (terminal, muted: %s)", strings.Join(m.MutedBy, ", "))
+				} else {
+					term = " (terminal)"
+				}
 			}
 			explanation += fmt.Sprintf("%s%s", m.RouteID, term)
 		}
-		if len(finalReceivers) > 0 {
-			explanation += fmt.Sprintf(". Notified: %v", finalReceivers)
-		} else if inhibited[i] {
+		if inhibited[i] {
 			explanation += fmt.Sprintf(". Suppressed by Inhibit Rule (Source: %s)", inhibitedBy[i])
-		} else if muted {
-			explanation += fmt.Sprintf(". Suppressed by Time Mute: %v", mutedBy)
+		} else if len(finalReceivers) > 0 {
+			explanation += fmt.Sprintf(". Notified: %v", finalReceivers)
+			if len(mutedRouteIDs) > 0 {
+				explanation += fmt.Sprintf(". Muted routes: %v (%s)", mutedRouteIDs, strings.Join(allMutedBy, ", "))
+			}
+		} else if alertMuted {
+			explanation += fmt.Sprintf(". Suppressed by Time Mute: %v", resultMutedBy)
 		}
 
 		results = append(results, AlertSimulationResult{
@@ -318,8 +390,8 @@ func (e *Engine) Simulate(req SimulateRequest) (*SimulateResponse, error) {
 			ReceiversNotified: finalReceivers,
 			Inhibited:         inhibited[i],
 			InhibitedBy:       inhibitedBy[i],
-			Muted:             muted,
-			MutedBy:           mutedBy,
+			Muted:             alertMuted,
+			MutedBy:           resultMutedBy,
 			Explanation:       explanation,
 		})
 	}

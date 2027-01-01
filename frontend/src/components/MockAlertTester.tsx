@@ -266,8 +266,12 @@ const MockAlertTester: React.FC<MockAlertTesterProps> = ({ config, onSimulate })
                                <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: r.terminal ? 'var(--status-success)' : 'var(--color-matched)', boxShadow: r.terminal ? '0 0 10px var(--status-success)' : 'none', zIndex: 2 }} />
                                {i < arr.length - 1 && <div style={{ width: '2px', height: '24px', background: 'var(--bg-panel-border)', position: 'absolute', marginTop: '8px' }} />}
                             </div>
-                            <span style={{ color: r.terminal ? 'var(--status-success)' : 'var(--text-main)', fontWeight: r.terminal ? 600 : 400 }}>{r.route_id === 'root' ? 'ROOT' : r.route_id}</span>
-                            {r.terminal && <span style={{ fontSize: '10px', color: 'var(--status-success)', border: '1px solid var(--status-success)', padding: '2px 6px', borderRadius: '4px', marginLeft: 'auto' }}>TERMINAL</span>}
+                            <span style={{ color: r.terminal ? (r.muted ? 'var(--status-warning, #D97706)' : 'var(--status-success)') : 'var(--text-main)', fontWeight: r.terminal ? 600 : 400 }}>{r.route_id === 'root' ? 'ROOT' : r.route_id}</span>
+                            {r.terminal && (
+                              <span style={{ fontSize: '10px', color: r.muted ? 'var(--status-warning, #D97706)' : 'var(--status-success)', border: `1px solid ${r.muted ? 'var(--status-warning, #D97706)' : 'var(--status-success)'}`, padding: '2px 6px', borderRadius: '4px', marginLeft: 'auto' }}>
+                                {r.muted ? `MUTED${r.muted_by?.length ? `: ${r.muted_by.join(', ')}` : ''}` : 'TERMINAL'}
+                              </span>
+                            )}
                          </div>
                       ))}
                    </div>

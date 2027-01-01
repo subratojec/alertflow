@@ -19,6 +19,8 @@ export interface RouteMatch {
   matched: boolean;
   continue?: boolean;
   terminal?: boolean;
+  muted?: boolean;
+  muted_by?: string[];
 }
 
 export interface SimulationResult {
@@ -214,6 +216,10 @@ export function exportToMermaidSimulation(root: RouteNodeData | null, sim: Simul
     const matchInfo = matchedMap.get(node.id);
     const isMatched = !!matchInfo;
     const isTerminal = matchInfo?.terminal || false;
+    const isRouteMuted = isTerminal && (matchInfo?.muted || isMuted);
+    const routeMutedBy = (matchInfo?.muted_by && matchInfo.muted_by.length > 0)
+      ? matchInfo.muted_by
+      : (isMuted ? (sim.muted_by || []) : []);
 
     // Node title & styling class
     let nodeClass = 'dimmedNode';
@@ -221,7 +227,21 @@ export function exportToMermaidSimulation(root: RouteNodeData | null, sim: Simul
 
     if (isRoot) {
       labelLines.push('<b>ROOT ROUTE</b>');
-      if (isMatched) nodeClass = isTerminal ? 'terminalNode' : 'matchedNode';
+      if (isMatched) {
+        if (isTerminal) {
+          if (isInhibited) {
+            nodeClass = 'inhibitedNode';
+            labelLines.push(`<b>[INHIBITED by ${escapeMermaid(sim.inhibited_by || 'rule')}]</b>`);
+          } else if (isRouteMuted) {
+            nodeClass = 'mutedNode';
+            labelLines.push(`<b>[MUTED: ${escapeMermaid(routeMutedBy.join(', '))}]</b>`);
+          } else {
+            nodeClass = 'terminalNode';
+          }
+        } else {
+          nodeClass = 'matchedNode';
+        }
+      }
     } else {
       let title = `<b>ROUTE (${escapeMermaid(node.id)})</b>`;
       if (node.continue) {
@@ -234,9 +254,9 @@ export function exportToMermaidSimulation(root: RouteNodeData | null, sim: Simul
           if (isInhibited) {
             nodeClass = 'inhibitedNode';
             labelLines.push(`<b>[INHIBITED by ${escapeMermaid(sim.inhibited_by || 'rule')}]</b>`);
-          } else if (isMuted) {
+          } else if (isRouteMuted) {
             nodeClass = 'mutedNode';
-            labelLines.push(`<b>[MUTED: ${escapeMermaid((sim.muted_by || []).join(', '))}]</b>`);
+            labelLines.push(`<b>[MUTED: ${escapeMermaid(routeMutedBy.join(', '))}]</b>`);
           } else {
             nodeClass = 'terminalNode';
             labelLines.push('<b>[TERMINAL MATCH]</b>');
@@ -287,7 +307,7 @@ export function exportToMermaidSimulation(root: RouteNodeData | null, sim: Simul
           if (isInhibited) {
             recClass = 'inhibitedReceiver';
             recLabel = `🚫 SUPPRESSED: ${escapeMermaid(targetReceiver)}`;
-          } else if (isMuted) {
+          } else if (isRouteMuted) {
             recClass = 'mutedReceiver';
             recLabel = `⏳ MUTED: ${escapeMermaid(targetReceiver)}`;
           }
@@ -297,9 +317,9 @@ export function exportToMermaidSimulation(root: RouteNodeData | null, sim: Simul
           receiverNodes.set(targetReceiver, `        ${recId}["${recLabel}"]:::${recClass}`);
         }
 
-        if (isMatched && isTerminal && isNotified) {
+        if (isMatched && isTerminal && isNotified && !isRouteMuted && !isInhibited) {
           edges.push(`        ${sId} ==>|"DISPATCH"| ${recId}`);
-        } else if (isMatched && isTerminal && (isInhibited || isMuted)) {
+        } else if (isMatched && isTerminal && (isInhibited || isRouteMuted)) {
           edges.push(`        ${sId} -.->|"SUPPRESSED"| ${recId}`);
         } else {
           edges.push(`        ${sId} -.-> ${recId}`);
